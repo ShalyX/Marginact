@@ -1,0 +1,10 @@
+{
+  "name": "marginact-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "build": "node build.mjs",
+    "preview": "node server.mjs dist"
+  }
+}

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3eadf">
+  <meta name="description" content="Verify how Marginact proposes, ratifies and enacts written governance changes on Onyx Testnet. Start with a real amendment without a wallet.">
+  <title>Marginact | Verify the Onyx amendment</title>
+  <link rel="icon" href="/assets/marginact.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/CrimsonPro-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="/src/proof.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast">
+    <div class="shell mast-inner">
+      <a href="/proof" aria-label="Marginact proof"><img src="/assets/marginact.svg" alt="" width="154" height="29"></a>
+      <nav aria-label="Main">
+        <a href="#governance">Governance proof</a>
+        <a href="/">Open Studio</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1" class="shell">
+    <section class="hero" aria-labelledby="title">
+      <div class="hero-copy">
+        <p class="locator">Wallet-free proof <span aria-hidden="true">/</span> Onyx Testnet</p>
+        <h1 id="title">The vote passed.<br>Did the fee change?</h1>
+        <p class="intro">Marginact turns a ratified edit to a protocol’s written rules into the matching on-chain change. Inspect both results from a real amendment.</p>
+        <div class="actions">
+          <a class="primary" href="https://rpc.onyx.testnets.gno.land/tx?hash=0xd9478646317b7d6b7ea49a26aa4acd16dc02446c3c3ea5a9c87d0605c445f390">Verify the Onyx receipt <span aria-hidden="true">↗</span></a>
+          <a class="related" href="/charters/tavern-sandbox/patches/1/receipt">Open receipt in Studio</a>
+        </div>
+      </div>
+
+      <article class="record" aria-labelledby="record-title">
+        <header class="record-head">
+          <span>Recorded Onyx execution</span>
+          <span>Block 1,607,795</span>
+        </header>
+        <div class="record-body">
+          <p class="locator">Tavern Sandbox · PR #1</p>
+          <h2 id="record-title">One receipt, two enacted changes</h2>
+          <dl class="outcomes">
+            <div>
+              <dt>Written rule <code translate="no">RFC-003</code></dt>
+              <dd><span class="change">v1 → <strong>v2</strong></span>
+              <a href="https://onyx.testnets.gno.land/r/g1gd99p6w5y6ydj5wajt5pn3rvgc0ec0j7c67fkc/colophon:spec/3/v/2">Read enacted revision</a></dd>
+            </div>
+            <div>
+              <dt>Sandbox fee <code translate="no">SandboxFeeBps</code></dt>
+              <dd><span class="change">2.5% → <strong>1.5%</strong></span>
+              <a href="https://onyx.testnets.gno.land/r/g1gd99p6w5y6ydj5wajt5pn3rvgc0ec0j7c67fkc/colophon_target">Open governed realm</a></dd>
+            </div>
+          </dl>
+          <details class="receipt-events">
+            <summary>What to match in the receipt</summary>
+            <dl>
+              <div><dt><code translate="no">PRExecuted</code></dt><dd><code translate="no">newVersion</code> is 2.</dd></div>
+              <div><dt><code translate="no">GovernedParamUpdated</code></dt><dd><code translate="no">SandboxFeeBps</code> changes from 250 to 150.</dd></div>
+            </dl>
+            <p>Both events identify charter 2, specification 3 and PR 1.</p>
+          </details>
+        </div>
+        <footer class="record-foot">
+          <a href="https://onyx.testnets.gno.land/r/g1gd99p6w5y6ydj5wajt5pn3rvgc0ec0j7c67fkc/colophon:pr/1">Read native PR #1 <span aria-hidden="true">↗</span></a>
+          <code translate="no">0xd9478646…45f390</code>
+        </footer>
+      </article>
+    </section>
+
+    <section id="governance" class="governance" aria-labelledby="governance-title">
+      <div>
+        <h2 id="governance-title">Verify the governance workflow</h2>
+        <p>The fee receipt proves enactment. These separate Onyx records show how contributors propose edits, resolve conflicts, exit during a timelock and claim credit for cited work.</p>
+      </div>
+      <dl class="workflow-records">
+        <div>
+          <dt>Propose an amendment</dt>
+          <dd>PR #2 was submitted through Adena. Look for <code translate="no">PatchPRSubmitted</code>.</dd>
+          <dd><a href="https://rpc.onyx.testnets.gno.land/tx?hash=0x0d6a91d0daf17765a3e5c392fa3ac4389b898c4c24b14d4f3156f78d2c6db0a2">Read the PR #2 submission</a></dd>
+        </div>
+        <div>
+          <dt>Resolve concurrent edits</dt>
+          <dd>One revision moved independent PR #2 into the timelock and marked overlapping PR #4 for rebase. Look for <code translate="no">PRTimelocked</code> and <code translate="no">PRNeedsRebase</code>.</dd>
+          <dd><a href="https://rpc.onyx.testnets.gno.land/tx?hash=0x38285d6de11f593b5885031e4d238093cb124656ad0a15002045f3c7ec1b208b">Read the conflict transition</a></dd>
+        </div>
+        <div>
+          <dt>Ratify and protect exits</dt>
+          <dd>PR #1 entered the timelock and an eligible member redeemed treasury shares. Look for <code translate="no">PRTimelocked</code> and <code translate="no">MemberRagequit</code>.</dd>
+          <dd><a href="https://rpc.onyx.testnets.gno.land/tx?hash=0x4949b476a8549eaa2974fba2073d6ce63e6cbd3a3a83c0b342291a5811f9f08f">Read the timelock and exit</a></dd>
+        </div>
+        <div>
+          <dt>Credit contributors and citations</dt>
+          <dd>A tip credited the author and upstream specification. The upstream recipient claimed 500 ugnot. Look for <code translate="no">SpecTipped</code> and <code translate="no">PatronageClaimed</code>.</dd>
+          <dd><a href="https://rpc.onyx.testnets.gno.land/tx?hash=0x9c5a706c12796726f4844928caacde54ce7b4a45e97b4cf59a63590abdc32b40">Read the tip and author claim</a>
+          <a href="https://rpc.onyx.testnets.gno.land/tx?hash=0x66930c6a5555df178723aa0221bd455d7c7307271f268f8d7605b16b89061d6e">Read the upstream claim</a></dd>
+        </div>
+      </dl>
+    </section>
+
+    <section id="demo" class="demo" aria-labelledby="demo-title">
+      <div class="demo-copy">
+        <p class="locator">60-second walkthrough</p>
+        <h2 id="demo-title">Follow the fee amendment</h2>
+        <p>See the exact clause edit, the ratification record and the one receipt that proves both changes.</p>
+        <a class="related" href="/assets/marginact-demo.en.vtt">Read English captions</a>
+      </div>
+      <figure class="film">
+        <video controls playsinline preload="metadata" width="1920" height="1080" poster="/assets/onyx-proof-poster.webp" aria-label="Marginact Onyx proof walkthrough">
+          <source src="/assets/marginact-demo.mp4" type="video/mp4">
+          <track kind="captions" src="/assets/marginact-demo.en.vtt" srclang="en" label="English">
+          <a href="/assets/marginact-demo.mp4">Open the captioned demo video</a>
+        </video>
+        <figcaption>Recorded Onyx Testnet workflow · English captions</figcaption>
+      </figure>
+    </section>
+
+    <section class="method" aria-labelledby="method-title">
+      <h2 id="method-title">How the rule takes effect</h2>
+      <dl>
+        <div><dt>Bind the edit</dt><dd>The governor checks the Markdown clause against the exact parameter and values in the proposed contract action.</dd></div>
+        <div><dt>Wait for ratification</dt><dd>Support builds over time through conviction voting. A timelock gives eligible dissenters time to exit before execution.</dd></div>
+        <div><dt>Enact both changes</dt><dd>One Gno transaction updates the canonical rule and the governed parameter. The receipt links to both records.</dd></div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="shell site-foot">
+    <span>Marginact · Gno.land Onyx Testnet</span>
+    <a href="https://onyx.testnets.gno.land/r/g1gd99p6w5y6ydj5wajt5pn3rvgc0ec0j7c67fkc/colophon">Browse native registry</a>
+  </footer>
+</body>
+</html>

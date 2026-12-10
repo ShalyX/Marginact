@@ -1,0 +1,30 @@
+# Hackathon Operator private working records — never publish
+.hackathon/
+/AGENTS.md
+/HACKATHON.md
+/COMPETITION_INTELLIGENCE.md
+/COMPETITION_CONTRACT.md
+/WINNING_PROFILE.md
+/SCORECARD.md
+/PROJECT.md
+/HYGIENE.md
+/PRODUCT.md
+/BRAND.md
+/DESIGN.md
+/LANDING_PAGE.md
+/DEMO.md
+/DEMO_STORYBOARD.md
+/DEMO_PRODUCTION_CHECKLIST.md
+/EVIDENCE.md
+/JUDGE_WALKTHROUGH.md
+/web/dist/
+
+# Local tools, working evidence and runtime configuration
+/.playwright-cli/
+/dependency-attack/
+/evidence-plan/
+/naming-review/
+/technical-derisk/
+/web/node_modules/
+.env
+.env.*

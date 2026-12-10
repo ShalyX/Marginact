@@ -1,0 +1,70 @@
+WEBVTT
+
+00:00.000 --> 00:02.575
+A protocol team votes to lower a fee
+
+00:02.575 --> 00:05.794
+from 2.5% to 1.5%.
+
+00:06.031 --> 00:08.134
+The vote says what should happen.
+
+00:08.134 --> 00:10.588
+The contract sets what people actually pay.
+
+00:10.825 --> 00:13.216
+How do you know the vote took effect?
+
+00:13.454 --> 00:16.311
+Meet Marginact. Teams use it to propose,
+
+00:16.311 --> 00:19.577
+approve, and apply changes to their protocol's rules.
+
+00:19.814 --> 00:22.328
+Here, a contributor opens the fee amendment.
+
+00:22.328 --> 00:24.123
+Marginact checks the written edit
+
+00:24.123 --> 00:25.918
+against the exact contract update.
+
+00:26.155 --> 00:28.030
+The amendment gains enough support.
+
+00:28.030 --> 00:30.281
+A waiting period gives minority contributors
+
+00:30.281 --> 00:32.907
+time to exit before it takes effect.
+
+00:33.144 --> 00:34.245
+Open the receipt.
+
+00:34.245 --> 00:36.814
+The written rule moved to version two,
+
+00:36.814 --> 00:40.485
+and the live fee dropped to 1.5%.
+
+00:40.722 --> 00:42.528
+One Gno transaction did both.
+
+00:42.528 --> 00:45.419
+Follow the links to read the new rule
+
+00:45.419 --> 00:47.948
+and check the fee in the contract.
+
+00:48.186 --> 00:50.868
+You can read a charter, review proposed changes,
+
+00:50.868 --> 00:53.887
+and see which votes and waiting periods govern them.
+
+00:54.124 --> 00:56.410
+With Marginact, you can trace a decision
+
+00:56.410 --> 00:59.351
+all the way to what the protocol actually changed.
