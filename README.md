@@ -52,6 +52,10 @@ cd gno
 gno test ./p/diff ./p/conviction
 ```
 
+## Connect your own realm
+
+Use the [one-parameter Onyx integration guide](examples/one-parameter/README.md) to govern a parameter in your own realm with a zero-grant amendment.
+
 ## Verification scope
 
 The Onyx release evidence covers proposal submission, execution, an overlapping proposal flagged for rebase, minority exit and patronage claims. The full renewed-consent sequence, populated native pagination, successful nonzero grant accounting and late rollback ran on a disposable chain with matching contract sources. The focused suites and signed release fixture passed. The broad legacy governor and target package suites still report caller-context and cross-realm panic recovery failures.

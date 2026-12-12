@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "npm --prefix web run build -- --onyx-rpc=https://gnoland-testnet-rpc.itrocket.net",
+  "outputDirectory": "web/dist",
+  "rewrites": [
+    {"source": "/pilot", "destination": "/pilot/index.html"},
+    {"source": "/proof", "destination": "/proof/index.html"},
+    {"source": "/new-charter", "destination": "/index.html"},
+    {"source": "/charters/:path*", "destination": "/index.html"}
+  ],
+  "headers": [
+    {"source": "/pilot/adapter/:file", "headers": [{"key": "Content-Type", "value": "text/plain; charset=utf-8"}]}
+  ]
+}

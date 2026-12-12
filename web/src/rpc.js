@@ -1,4 +1,6 @@
-export const rpcOrigin = 'https://rpc.onyx.testnets.gno.land'
+import { rpcOrigin } from './rpc-origin.js'
+
+export { rpcOrigin }
 export const realm = 'gno.land/r/g1gd99p6w5y6ydj5wajt5pn3rvgc0ec0j7c67fkc/colophon'
 export const targetRealm = realm + '_target'
 const nativeOrigin = 'https://onyx.testnets.gno.land'
@@ -33,6 +35,18 @@ async function rpc(path, params = {}) {
   const body = await response.json()
   if (!body.result) throw new Error('The requested record is unavailable on Onyx.')
   return body.result
+}
+
+export async function liveOnyxHeight() {
+  const { node_info: node, sync_info: sync } = await rpc('/status')
+  const height = Number(sync?.latest_block_height)
+  const time = Date.parse(sync?.latest_block_time)
+  if (node?.network !== 'onyx-1' || sync?.catching_up !== false ||
+      !Number.isSafeInteger(height) || height < 1 ||
+      !Number.isFinite(time) || Math.abs(Date.now() - time) > 120_000) {
+    throw new Error('Onyx has not returned a current block. Wait and check again.')
+  }
+  return height
 }
 
 async function query(path, input) {
@@ -70,7 +84,19 @@ export async function get(method, ...args) {
 export const renderNative = (path, pkg = realm) => query('vm/qrender', pkg + ':' + path)
 
 const attributes = event => Object.fromEntries((event.attrs ?? []).map(({ key, value }) => [key, value]))
-async function blockTransactions(height) {
+
+export async function indexedTransaction(hash) {
+  const record = await rpc('/tx', { hash: '0x' + hash })
+  const base = record.tx_result?.ResponseBase
+  if (!base || !record.hash || hex(bytes(record.hash)) !== hash) return null
+  return {
+    reverted: Boolean(base.Error),
+    events: (base.Events ?? []).filter(event => event.pkg_path === realm)
+      .map(event => ({ type: event.type, data: attributes(event) }))
+  }
+}
+
+export async function blockTransactions(height) {
   const { block } = await rpc('/block', { height })
   const txs = block?.data?.txs || []
   const hashes = await Promise.all(txs.map(async tx => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes(tx))))))
@@ -111,8 +137,13 @@ export async function receipt(pr, indexedHash) {
     const enactment = result.Events?.find(event => event.type === 'PRExecuted' && event.pkg_path === realm && match(event))
     if (!enactment) continue
     const enacted = attributes(enactment)
-    if (enacted.newVersion !== String(pr.executedVersion)) continue
-    if (!pr.action.hasAction) return { hash, height: record.height, enacted }
+    if (enacted.newVersion !== String(pr.executedVersion) ||
+      (pr.requestedUgnot != null && enacted.grantUgnot !== String(pr.requestedUgnot))) continue
+    if (!pr.action.hasAction) {
+      if (enacted.action ||
+        result.Events.some(event => event.type === 'GovernedParamUpdated' && match(event))) continue
+      return { hash, height: record.height, enacted }
+    }
     const mutation = result.Events.find(event => event.type === 'GovernedParamUpdated' &&
       event.pkg_path === pr.action.targetPkgPath && match(event))
     if (!mutation) continue

@@ -3,9 +3,12 @@ import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, resolve, relative, isAbsolute } from 'node:path'
 import { fileURLToPath } from 'node:url'
-const root = fileURLToPath(new URL(process.argv[2] === 'dist' ? './dist/' : './', import.meta.url))
+const built = process.argv[2] === 'dist'
+const root = fileURLToPath(new URL(built ? './dist/' : './', import.meta.url))
+const adapterRoot = built ? resolve(root, 'pilot/adapter') : fileURLToPath(new URL('../examples/one-parameter/', import.meta.url))
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.gno': 'text/plain; charset=utf-8', '.toml': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.webp': 'image/webp', '.mp4': 'video/mp4', '.vtt': 'text/vtt; charset=utf-8',
 }
 
@@ -44,8 +47,12 @@ const server = createServer(async (request, response) => {
     const pathname = decodeURIComponent(new URL(request.url, 'http://localhost').pathname)
     const asset = pathname.startsWith('/assets/') || pathname.startsWith('/src/')
     const proof = pathname === '/proof' || pathname === '/proof/' || pathname === '/proof/index.html'
-    const file = resolve(root, asset ? '.' + pathname : proof ? 'proof/index.html' : 'index.html')
-    const local = relative(root, file)
+    const pilot = pathname === '/pilot' || pathname === '/pilot/' || pathname === '/pilot/index.html'
+    const adapter = /^\/pilot\/adapter\/(parameter\.gno|gnomod\.toml|README\.md)$/.exec(pathname)
+    const base = adapter ? adapterRoot : root
+    const name = adapter?.[1] ?? (asset ? '.' + pathname : proof ? 'proof/index.html' : pilot ? 'pilot/index.html' : 'index.html')
+    const file = resolve(base, name)
+    const local = relative(base, file)
     if (local.startsWith('..') || isAbsolute(local) || !types[extname(file)]) {
       response.writeHead(404).end()
       return

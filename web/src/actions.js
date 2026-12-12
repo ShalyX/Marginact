@@ -1,4 +1,4 @@
-import { get, native, realm, rpcOrigin, txUrl } from './rpc.js'
+import { get, indexedTransaction, liveOnyxHeight, native, realm, rpcOrigin } from './rpc.js'
 
 const dialog = document.querySelector('#action-review')
 const addressPattern = /^g1[0-9a-z]{38}$/
@@ -10,7 +10,7 @@ const friendly = {
   ExecutePR: 'Execute amendment', Ragequit: 'Withdraw minority shares',
   RebasePR: 'Rebase amendment', SubmitPatchPR: 'Submit amendment',
   TipSpec: 'Tip specification', ClaimPatronage: 'Claim patronage',
-  JoinCharterWithMinimum: 'Join charter', PublishSpec: 'Publish specification'
+  CreateCharter: 'Create charter', JoinCharterWithMinimum: 'Join charter', PublishSpec: 'Publish specification'
 }
 
 export function preparedWalletReview() {
@@ -55,23 +55,88 @@ function readPending() {
   return value ? JSON.parse(value) : null
 }
 
+function isCurrentPending(pending) {
+  return JSON.stringify(readPending()) === JSON.stringify(pending)
+}
+
+export async function reconcileUnhashedAmendment(legacyDraft) {
+  const pending = readPending()
+  if (pending?.action !== 'SubmitPatchPR' || pending.hash) {
+    throw new Error('This request needs transaction hash recovery.')
+  }
+
+  const draft = pending.submission ?? legacyDraft
+  const title = draft?.title?.trim()
+  const recorded = pending.confirmation?.attributes
+  if (!title || !Number.isSafeInteger(draft.charterId) || !Number.isSafeInteger(draft.specId) ||
+      (recorded && (String(recorded.charterID) !== String(draft.charterId) ||
+        String(recorded.specID) !== String(draft.specId)))) {
+    throw new Error('Open the original amendment draft and enter its exact title before checking Onyx.')
+  }
+
+  const signer = await account()
+  if (signer.address !== pending.caller) throw new Error('Switch Adena to the wallet that opened this request.')
+  const head = await liveOnyxHeight()
+  const charter = await get('GetCharterJSON', draft.charterId)
+  if (charter.id !== draft.charterId || !charter.specs.some(spec => spec.id === draft.specId) ||
+      !Number.isSafeInteger(charter.chainHeight) || charter.chainHeight < head ||
+      charter.chainHeight <= (draft.height ?? 0)) {
+    throw new Error('Onyx has not returned a newer charter record. Wait and check again.')
+  }
+
+  const matches = await Promise.all(charter.prs
+    .filter(pr => pr.specId === draft.specId && pr.title.trim() === title)
+    .map(async candidate => {
+      const pr = await get('GetPRJSON', candidate.id)
+      if (pr.id !== candidate.id || pr.charterId !== draft.charterId || pr.specId !== draft.specId ||
+          !addressPattern.test(pr.author)) throw new Error('Onyx could not verify a possible match. Check again.')
+      return pr
+    }))
+  if (!isCurrentPending(pending)) throw new Error('The pending action changed. Check it again.')
+  const existing = matches.filter(pr => pr.author === pending.caller)
+  if (existing.length) return { existing, slug: charter.slug }
+
+  localStorage.removeItem(storageKey)
+  return { height: charter.chainHeight }
+}
+
 export async function inspectPending() {
   const prepared = preparedWalletReview()
   const submittedHash = prepared?.readOnly && normalizeTransactionHash(prepared.submittedHash)
   const pending = readPending() ?? (submittedHash ? { hash: submittedHash } : null)
   if (!pending) return null
   if (!pending.hash) return { ...pending, unknown: true }
-  const response = await fetch(txUrl(pending.hash), {
-    cache: 'no-store', signal: AbortSignal.timeout(8000)
-  })
-  if (!response.ok) return { ...pending, unknown: true }
-  const base = (await response.json()).result?.tx_result?.ResponseBase
-  if (!base) return { ...pending, unknown: true }
-  localStorage.removeItem(storageKey)
-  return { ...pending, reverted: Boolean(base.Error) }
+  const indexed = await indexedTransaction(pending.hash).catch(() => null)
+  if (!indexed) return { ...pending, unknown: true }
+  const event = pending.confirmation && matchingEvent(indexed, pending)
+  if (pending.confirmation && !indexed.reverted && !event) return { ...pending, unmatched: true }
+  if (readPending()?.hash === pending.hash) localStorage.removeItem(storageKey)
+  return { ...pending, reverted: indexed.reverted, event }
 }
 
-export async function review({ action, args = [], send = '', preflight, summary, nativePath, onResult, trigger }) {
+function matchingEvent(indexed, pending) {
+  const { type, attributes, authorField } = pending.confirmation
+  return indexed.events.find(event =>
+    event.type === type &&
+    (!authorField || event.data[authorField] === pending.caller) &&
+    Object.entries(attributes).every(([key, value]) => event.data[key] === String(value))
+  )?.data
+}
+
+export async function recoverPending(hashInput) {
+  const pending = readPending()
+  if (!pending?.confirmation) throw new Error('There is no pending action to recover.')
+  const hash = normalizeTransactionHash(hashInput.trim())
+  if (!hash) throw new Error('Enter a transaction hash from Adena activity.')
+  const indexed = await indexedTransaction(hash).catch(() => null)
+  if (!indexed || indexed.reverted || !matchingEvent(indexed, pending)) {
+    throw new Error('This hash does not confirm the pending action. Check Adena activity or try again once Onyx indexes it.')
+  }
+  if (!isCurrentPending(pending)) throw new Error('The pending action changed. Check it again.')
+  localStorage.setItem(storageKey, JSON.stringify({ ...pending, hash }))
+}
+
+export async function review({ action, args = [], send = '', preflight, summary, nativePath, confirmation, onResult, trigger }) {
   const title = friendly[action]
   if (!title) throw new Error('Unknown action.')
   const prepared = preparedWalletReview()
@@ -128,11 +193,23 @@ export async function review({ action, args = [], send = '', preflight, summary,
       if (latestSigner.address !== signer.address || await preflight(signer.address) !== fingerprint) {
         throw new Error('The account or action details changed. Close this review and check the updated details.')
       }
-      localStorage.setItem(storageKey, JSON.stringify({ action, caller: signer.address, at: Date.now() }))
+      const pending = { action, caller: signer.address, confirmation, at: Date.now() }
+      if (action === 'SubmitPatchPR' && !prepared) {
+        const [charterId, specId, title] = args
+        const charter = await get('GetCharterJSON', charterId)
+        pending.submission = { charterId, specId, title, height: charter.chainHeight }
+      }
+      if (readPending()) throw new Error('A prior action already needs transaction review.')
+      localStorage.setItem(storageKey, JSON.stringify(pending))
       sentToWallet = true
       const response = prepared
         ? await requestPreparedSignature(prepared)
-        : await window.adena.DoContract({ tx: { messages: [{ type: '/vm.m_call', value: message }] } })
+        : await window.adena.DoContract({ messages: [{ type: '/vm.m_call', value: message }] })
+      if (!isCurrentPending(pending)) return
+      if (response.status === 'failure' && response.type === 'INVALID_FORMAT') {
+        localStorage.removeItem(storageKey)
+        throw new Error('Adena rejected the transaction format before signing.')
+      }
       if (['TRANSACTION_REJECTED', 'USER_REJECTED', 'CONTRACT_REJECTED', 'SIGN_REJECTED'].includes(response.type)) {
         localStorage.removeItem(storageKey)
         throw new Error('You declined the request in Adena.')
@@ -143,17 +220,22 @@ export async function review({ action, args = [], send = '', preflight, summary,
       }
       const hash = normalizeTransactionHash(response.data?.hash ?? response.data?.txHash)
       if (hash) {
-        localStorage.setItem(storageKey, JSON.stringify({ action, hash }))
+        localStorage.setItem(storageKey, JSON.stringify({ ...pending, hash }))
         status.textContent = prepared ? 'Signature recorded. Check Onyx for the transaction result.'
           : 'Transaction submitted. Check its Onyx result before relying on it.'
       } else {
         status.textContent = 'Adena returned no transaction hash. Check its activity before making any new request.'
       }
-      onResult?.()
+      if (!prepared) dialog.close()
+      onResult?.({ focus: !prepared })
     } catch (error) {
       status.textContent = sentToWallet && readPending()
         ? 'The wallet response was interrupted. Check Adena activity before making any new request.'
         : error.message
+      if (sentToWallet && readPending() && confirmation) {
+        dialog.close()
+        onResult?.({ focus: true })
+      }
       if (!readPending()) sendButton.disabled = false
     }
   }

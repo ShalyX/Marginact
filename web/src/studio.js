@@ -1,7 +1,11 @@
 import { evalString, get, native, queueReceipt, receipt, recordedAmendment, renderNative, targetRealm, txUrl } from './rpc.js'
-import { account, allocationCheck, cli, inspectPending, integer, preparedWalletReview, review } from './actions.js'
+import { executedGrantSplit } from './grant.js'
+import { account, allocationCheck, cli, inspectPending, integer, preparedWalletReview, reconcileUnhashedAmendment, recoverPending, review } from './actions.js'
 
 const main = document.querySelector('#main')
+const charterCadence = { halfLife: 8, timelock: 6, spendCapBps: 4000 }
+const charterSlug = /^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/
+const recordId = /^[1-9]\d{0,14}$/
 const money = new Intl.NumberFormat('en-US')
 const number = value => value == null ? 'Unavailable' : money.format(value)
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -30,6 +34,7 @@ const input = (name, label, value = '', modes = '') => '<label>' + escape(label)
 const area = (name, label, value, rows = 6) => '<label>' + escape(label) + '<textarea name="' + name + '" rows="' + rows + '">' + escape(value) + '</textarea></label>'
 
 function route() {
+  if (/^\/new-charter\/?$/.test(location.pathname)) return { create: true }
   const pieces = location.pathname.split('/').filter(Boolean)
   const chars = /^\/charters\/([a-z0-9-]+)(?:\/(specs|patches)\/([1-9]\d{0,14})(?:\/(amend|versions\/[1-9]\d{0,12}|rebase|exit|receipt))?)?\/?$/
   if (!pieces.length) return {}
@@ -89,7 +94,8 @@ function paginate(rows, key, item) {
 }
 
 function registry(overview) {
-  return headline('Governance registry · onyx-1', 'Charters', 'Open a charter to read its specifications and track proposed amendments.') +
+  return headline('Governance registry · onyx-1', 'Charters', 'Open a charter to read its specifications and track proposed amendments.',
+    links(link('/new-charter', 'Create charter'))) +
     '<ul class="register charters">' + overview.charters.map(charter =>
       '<li><div><h2>' + link(charterPath(charter), charter.name) + '</h2>' + meta(charter.slug) + '</div>' +
       '<div>' + meta(number(charter.specCount) + ' specifications · ' + number(charter.prCount) + ' amendments') +
@@ -97,9 +103,33 @@ function registry(overview) {
     ).join('') + '</ul>' + meta('Observed block ' + number(overview.chainHeight))
 }
 
+function createCharterView() {
+  return '<nav class="crumb" aria-label="Breadcrumb">' + link('/', 'Charters') + '</nav>' +
+    headline('Governance registry · onyx-1', 'Create a charter', 'Start a charter on Onyx Testnet, then share it so teammates can join.',
+      links(link('#charter-wallet', 'Wallet setup'))) +
+    '<div class="desk"><form id="create-charter" class="sheet form"><h2>Charter details</h2>' +
+    input('charterName', 'Name', '', 'required maxlength="120"') +
+    input('slug', 'Link slug', '', 'required minlength="2" maxlength="40" pattern="[a-z0-9][a-z0-9\\x2D]{0,38}[a-z0-9]" spellcheck="false" autocapitalize="off" aria-describedby="slug-help"') +
+    '<p id="slug-help" class="notice">Use 2–40 lowercase letters, numbers or hyphens. Start and end with a letter or digit.</p>' +
+    input('deposit', 'Starting deposit (ugnot)', '1000', 'required inputmode="numeric" aria-describedby="deposit-help"') +
+    '<p id="deposit-help" class="notice">At least 1,000 ugnot. Each ugnot deposited mints one voting share for the creator. Network fees and any storage deposit are separate.</p>' +
+    facts([['Voting half-life', charterCadence.halfLife + ' blocks'], ['Timelock', charterCadence.timelock + ' blocks'],
+      ['Treasury spend cap per amendment', (charterCadence.spendCapBps / 100) + '%']]) +
+    '<button>Review charter creation</button><div role="status"></div></form>' +
+    '<aside class="authority" id="charter-wallet"><h2>Set up your wallet</h2><ol class="stages">' +
+    '<li>Install Adena and select <strong>onyx-1</strong>.</li>' +
+    '<li>Fund your wallet with test GNOT from the faucet.</li>' +
+    '<li>Keep enough for the charter deposit and transaction costs.</li></ol>' +
+    links(link('https://docs.gno.land/users/third-party-wallets/', 'Adena setup'),
+      link('https://faucet.gno.land/', 'Onyx faucet')) +
+    button('check-charter-wallet', 'Check wallet network') + '<p id="charter-wallet-status" role="status"></p></aside></div>'
+}
+
 function charterView(charter) {
   const amendments = [...charter.prs].reverse()
   return breadcrumb(charter) + headline('Charter · ' + charter.slug, charter.name) +
+    links(button('copy-charter', 'Copy charter link'), !charter.specs.length ? link('#publish-specification', 'Publish the first specification') : '') +
+    '<p id="share-charter-status" role="status"></p>' +
     '<div class="desk"><section class="sheet"><h2 id="proposals">Amendments</h2>' +
     paginate(amendments, 'proposals', pr => '<li>' + link(patchPath(charter, pr.id), 'PR #' + pr.id + ' · ' + pr.title) +
       meta(humanStatus(pr.status)) + '</li>') + '<h2 id="specifications">Specifications</h2>' +
@@ -113,7 +143,7 @@ function charterView(charter) {
     '<form id="join"><h3>Join charter</h3>' + input('deposit', 'Deposit (ugnot)', '', 'inputmode="numeric" required') +
     '<button>Check guarded join quote</button><div role="status"></div></form>' +
     links(link(native('charter/' + charter.id), 'Open native charter')) +
-    '</aside></div><details class="outcome"><summary>Publish a specification</summary>' +
+    '</aside></div><details id="publish-specification" class="outcome"' + (!charter.specs.length ? ' open' : '') + '><summary>Publish a specification</summary>' +
     '<form id="publish" class="sheet">' + input('code', 'Specification code', '', 'required maxlength="24"') +
     input('title', 'Title', '', 'required maxlength="120"') + area('content', 'Specification text', '') +
     input('citations', 'Upstream citations (spec ID:bps, comma-separated)') +
@@ -143,7 +173,8 @@ function specView(charter, spec, version, rendered) {
       seen.add(key)
       return '<span class="directive"' + id + '>' + escape(line) + '</span>'
     }).join('\n') + '</pre>' +
-    links(link(native(path), 'Open native revision'), older ? link(base, 'Open canonical revision') : link(base + '/amend', 'Draft amendment')) +
+    links(link(native(path), 'Open native revision'), older ? link(base, 'Open canonical revision') : link(base + '/amend?intent=text', 'Draft text amendment'),
+      older ? '' : link(base + '/amend', 'Draft amendment')) +
     '</article><aside class="authority"><h2>Revision lineage</h2><ul class="register">' +
     (spec.revisions ?? []).map(revision => '<li>' + link(base + '/versions/' + revision.version, 'Revision v' + revision.version) +
       meta('Block ' + number(revision.blockHeight)) + '</li>').join('') + '</ul>' +
@@ -173,9 +204,17 @@ function authority(charter, pr, result, queue) {
   let operations = ''
   if (pr.status === 'ACCUMULATING') operations = '<form id="stake">' + input('shares', 'Allocate shares', '', 'inputmode="numeric" required') +
     '<button>Review allocation</button><p role="status"></p></form>' +
-    (pr.passable && pr.effectiveConviction >= pr.threshold ? button('queue', 'Review queue') : notice('Queueing requires sufficient conviction and the charter’s spend limit.'))
-  if (pr.status === 'TIMELOCKED') operations = mature && pr.paramBindingValid && pr.passable
-    ? button('execute', 'Review execution') : notice('Execution requires release height and a valid binding within the spending limit.')
+    (charter.activeTimelockPrId ? notice('PR #' + charter.activeTimelockPrId + ' is already in this charter’s timelock.') :
+      pr.passable && pr.effectiveConviction >= pr.threshold ? button('queue', 'Review queue') :
+      notice(pr.etaReachable && pr.etaBlocks > 0 ? 'At the current allocation, conviction reaches the threshold in about ' +
+        number(pr.etaBlocks) + ' blocks.' : 'Queueing needs sufficient conviction from allocated shares and a proposal within the spend limit.'))
+  if (pr.status === 'TIMELOCKED') operations = !mature
+    ? notice('Wait until block ' + number(pr.timelockEndHeight) + ' to review execution.')
+    : (!pr.action.hasAction || pr.paramBindingValid) && pr.passable &&
+      pr.effectiveConviction >= pr.threshold && pr.effectiveConviction >= pr.queuedThreshold
+      ? button('execute', 'Review execution') : notice('Execution needs current support at or above the threshold' +
+        (pr.action.hasAction ? ' and a verified governed binding.' : '.'))
+  if (!done) operations += button('refresh-ratification', 'Refresh Onyx status')
   return '<section class="authority" id="authority" tabindex="-1">' + meta('Ratification record') +
     '<h2>' + escape(humanStatus(pr.status)) + '</h2><ol class="stages">' +
     progress.map(([label, value]) => '<li><strong>' + escape(label) + '</strong>' + meta(value) + '</li>').join('') + '</ol>' +
@@ -193,7 +232,8 @@ function authority(charter, pr, result, queue) {
 function outcome(charter, pr, result, showHash = false) {
   if (pr.status !== 'EXECUTED') {
     return '<section class="outcome"><h2>Awaiting execution</h2>' +
-      notice('The current canonical revision and target stay in force until execution is confirmed.') + '</section>'
+      notice(pr.action.hasAction ? 'The current canonical revision and target stay in force until execution is confirmed.' :
+        'The current canonical revision stays in force until execution is confirmed.') + '</section>'
   }
   if (!result) {
     const indexed = charter.slug === recordedAmendment.charter.slug && pr.id === recordedAmendment.proposal.id
@@ -213,15 +253,23 @@ function outcome(charter, pr, result, showHash = false) {
     link(specPath(charter, pr.specId) + '/versions/' + result.enacted.newVersion, 'Read enacted revision') + '</div>' +
     (result.changed ? '<div>' + meta(result.changed.param + (hasBps ? ' · basis points' : '')) + '<h3>' + escape(result.changed.oldVal + ' → ' + result.changed.newVal) +
       '</h3>' + link(native('', pr.action.targetPkgPath), 'Open governed realm') + '</div>' : '') + '</div>' +
-    facts([['Execution grant', number(BigInt(result.enacted.grantUgnot)) + ' ugnot']]) +
+    facts([['Execution grant', number(BigInt(result.enacted.grantUgnot)) + ' ugnot'],
+      ...(result.changed ? [] : [['Governed action', 'None']])]) +
     (showHash ? '<dl class="receipt-identifier"><div><dt>Receipt hash</dt><dd><code class="receipt-hash" translate="no">' +
       escape('0x' + result.hash) + '</code></dd></div></dl>' : '') +
     links(link(txUrl(result.hash), 'Read transaction receipt')) + '</section>'
 }
 
-function receiptView(charter, pr, result) {
+function receiptView(charter, pr, result, grantSplit) {
+  const grant = result && BigInt(result.enacted.grantUgnot)
+  const split = grant > 0n ? '<section class="outcome" id="grant-allocation" aria-labelledby="grant-split"><h2 id="grant-split">Treasury grant split</h2>' +
+    (grantSplit
+      ? notice('Credits at execution, calculated from on-chain revision history. Recipients claim these credits separately.') +
+        facts(grantSplit.map(([recipient, amount]) => [recipient, number(amount) + ' ugnot']))
+      : notice('Recipient amounts are unavailable from the current Onyx records. The indexed receipt confirms the total grant.')) +
+    '</section>' : ''
   main.innerHTML = breadcrumb(charter, { id: pr.specId, code: pr.specCode }, pr) +
-    headline('Execution record · PR #' + pr.id, pr.title) + outcome(charter, pr, result, true)
+    headline('Execution record · PR #' + pr.id, pr.title) + outcome(charter, pr, result, true) + split
 }
 
 function announceReceipt(result) {
@@ -247,14 +295,16 @@ function patchView(charter, pr, result, queue) {
     (action.hasAction ? '<details><summary>View full unified diff</summary>' + diff(pr.unifiedDiff) + '</details>' : '') +
     '</article>' + authority(charter, pr, result, queue) + '</div>' + outcome(charter, pr, result) +
     links(link(native('pr/' + pr.id), 'Open native PR #' + pr.id),
-      result ? link(patchPath(charter, pr.id) + '/receipt', 'Open receipt view') : '')
+      result ? link(patchPath(charter, pr.id) + '/receipt?tx=' + result.hash, 'Open receipt view') : '')
 }
 
-function composer(charter, spec, pr) {
+function composer(charter, spec, pr, textOnly = false) {
   const action = pr?.action ?? {}
   return breadcrumb(charter, spec, pr) +
-    headline(spec.code + ' · Canonical v' + spec.version, pr ? 'Rebase amendment' : 'Draft an amendment',
+    headline(spec.code + ' · Canonical v' + spec.version,
+      pr ? 'Rebase amendment' : textOnly ? 'Draft a text amendment' : 'Draft an amendment',
       pr ? 'A rebase clears prior support. Review the exact updated clause and renew consent on the canonical revision.' :
+        textOnly ? 'Edit the specification text. This amendment has no governed target and requests 0 ugnot.' :
         'Review the exact Myers diff and parameter binding before opening a signing request.') +
     (pr ? links(link(specPath(charter, spec.id) + '/versions/' + pr.baseVersion, 'Read original base v' + pr.baseVersion)) +
       '<details open><summary>Original proposal hunks</summary>' + diff(pr.unifiedDiff) + '</details>' : '') +
@@ -263,13 +313,13 @@ function composer(charter, spec, pr) {
     area('draft', 'Proposed text', spec.content, 15) + '</div>' +
     (pr ? '' : '<div class="editor">' + input('title', 'Amendment title', '', 'required maxlength="100"') +
       input('rationale', 'Rationale', '', 'required maxlength="500"') + '</div>') +
-    '<fieldset><legend>Governed action</legend><div class="editor">' +
+    (textOnly ? '' : '<fieldset><legend>Governed action</legend><div class="editor">' +
     '<label>Target realm<textarea class="realm-field" name="target" rows="3" autocomplete="off" spellcheck="false" autocapitalize="off"' +
     (pr ? ' readonly' : '') + '>' + escape(action.targetPkgPath) + '</textarea></label>' +
     [['key', 'Parameter key', action.paramKey],
       ['old', 'Expected old value', action.expectedOldVal], ['next', 'Proposed value', action.proposedNewVal]].map(([name, label, value]) =>
-        input(name, label, value, pr ? 'readonly' : '')).join('') + '</div></fieldset>' +
-    (pr ? '' : '<div class="editor">' + input('grant', 'Requested grant (ugnot)', '0', 'inputmode="numeric" required') +
+        input(name, label, value, pr ? 'readonly' : '')).join('') + '</div></fieldset>') +
+    (pr || textOnly ? '' : '<div class="editor">' + input('grant', 'Requested grant (ugnot)', '0', 'inputmode="numeric" required') +
       input('weight', 'Proposer weight', '1', 'inputmode="numeric" required') + '</div>') +
     '<div class="linkrow"><button name="intent" value="preview">Preview Myers diff</button>' +
     '<button name="intent" value="sign">Review signing</button></div><div id="preview" role="status"></div></form>'
@@ -278,7 +328,7 @@ function composer(charter, spec, pr) {
 function exitView(charter, pr) {
   return breadcrumb(charter, { id: pr.specId, code: pr.specCode }, pr) +
     headline('Charter treasury · ' + charter.slug, 'Minority exit',
-      'Quote a share burn against the governance treasury. The active queue and your vote determine eligibility.') +
+      'Check what your connected wallet can withdraw from the charter treasury.') +
     '<form class="sheet form" id="exit"><h2>Preview withdrawal</h2>' +
     input('shares', 'Shares to burn', '', 'inputmode="numeric" required') +
     '<div class="linkrow"><button name="intent" value="preview">Get Onyx quote</button><button name="intent" value="sign">Review withdrawal</button></div>' +
@@ -316,19 +366,78 @@ function prepare(config) {
   return review({ ...config, onResult: setPending, trigger: activeTrigger })
 }
 
-async function setPending() {
+async function setPending({ focus = false } = {}) {
   const element = document.querySelector('#pending')
   if (!element) return
   try {
     const item = await inspectPending()
-    if (item) {
-      element.innerHTML = notice(item.unknown ? (item.hash ? 'Awaiting an indexed transaction. Reload to check again.' :
+    if (!item) return
+    const originalDraft = document.querySelector('#composer[data-submission-charter]')
+    const canReconcile = item.action === 'SubmitPatchPR' && !item.hash && (item.submission || originalDraft)
+    const confirmed = item.event
+    if (confirmed) {
+      const { charterID, slug, specID, prID } = confirmed
+      const path = item.confirmation.path
+      if (item.action === 'CreateCharter' && charterSlug.test(slug) && recordId.test(charterID)) {
+        location.assign(charterPath({ slug }))
+        return
+      }
+      if (item.action === 'PublishSpec' && recordId.test(specID)) {
+        location.assign(path + '/specs/' + specID)
+        return
+      }
+      if (item.action === 'SubmitPatchPR' && recordId.test(prID)) {
+        location.assign(path + '/patches/' + prID)
+        return
+      }
+    }
+    element.innerHTML = notice(item.unmatched ? 'The indexed transaction does not confirm this action. Check its hash in Adena.' :
+      item.unknown ? (item.hash ? 'Waiting for Onyx to index the transaction.' :
         'Adena returned no hash. Check Adena activity before requesting another action.') :
         item.reverted ? 'The last transaction reverted on Onyx.' : 'The last transaction is indexed on Onyx.') +
-        (item.hash ? links(link(txUrl(item.hash), 'Inspect submitted transaction')) : '')
-    }
+      (item.hash ? links(link(txUrl(item.hash), 'Inspect submitted transaction')) : '') +
+      (item.unknown || item.unmatched ? button('check-pending', 'Check transaction again') :
+        button('refresh-record', 'Refresh record')) +
+      (item.confirmation && (item.unknown || item.unmatched) ? '<form id="recover-pending">' +
+        input('hash', 'Transaction hash from Adena', '', 'required spellcheck="false" autocapitalize="off"') +
+        '<button>Verify transaction hash</button><p role="status"></p></form>' : '') +
+      (canReconcile ? '<form id="reconcile-amendment">' +
+        notice(item.submission ? 'Cancel any open Adena approval and check Activity for this amendment before unlocking.' :
+          'Use the original amendment form and exact title. Cancel any open Adena approval and check Activity before unlocking.') +
+        '<label><input type="checkbox" name="walletChecked" required> I canceled any open approval and Adena Activity shows no submission for this amendment.</label>' +
+        '<button>Check Onyx and unlock amendment</button><p role="status"></p><div class="linkrow"></div></form>' : '')
+    if (focus) element.querySelector('button, a')?.focus()
+    bind('check-pending', 'click', () => setPending({ focus: true }))
+    bind('refresh-record', 'click', () => location.reload())
+    bind('recover-pending', 'submit', async e => {
+      await recoverPending(new FormData(e.currentTarget).get('hash'))
+      await setPending()
+    })
+    bind('reconcile-amendment', 'submit', async (e, status) => {
+      if (!new FormData(e.currentTarget).has('walletChecked')) return
+      const legacyDraft = originalDraft && {
+        charterId: Number(originalDraft.dataset.submissionCharter),
+        specId: Number(originalDraft.dataset.submissionSpec),
+        title: originalDraft.elements.namedItem('title').value
+      }
+      const records = e.currentTarget.querySelector('.linkrow')
+      records.replaceChildren()
+      const result = await reconcileUnhashedAmendment(legacyDraft)
+      if (result.existing) {
+        status.textContent = 'Onyx found an amendment with this title from your wallet. Review it before submitting again.'
+        records.innerHTML = result.existing.map(pr =>
+          link(patchPath({ slug: result.slug }, pr.id), 'Open PR #' + pr.id)).join('')
+        return
+      }
+      element.innerHTML = notice('No matching amendment at Onyx block ' + number(result.height) +
+        '. The draft is unlocked. Return to the draft and choose Review signing to start a new request.')
+      document.querySelector('#composer button[value="sign"]')?.focus()
+    })
   } catch {
-    element.innerHTML = notice('The existing transaction could not be checked. Reload or check Adena activity.')
+    element.innerHTML = notice('Studio could not read the transaction from Onyx. Check again or review Adena activity.') +
+      button('check-pending', 'Check transaction again')
+    if (focus) element.querySelector('button')?.focus()
+    bind('check-pending', 'click', () => setPending({ focus: true }))
   }
 }
 
@@ -370,7 +479,57 @@ function bindChart(id, method, recordId, alt) {
   })
 }
 
+function connectCreateCharter() {
+  const form = document.getElementById('create-charter')
+  const nameField = form.elements.namedItem('charterName')
+  const slugField = form.elements.namedItem('slug')
+  let customSlug = false
+  nameField.addEventListener('input', () => {
+    if (!customSlug) {
+      slugField.value = nameField.value.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/g, '')
+    }
+  })
+  slugField.addEventListener('input', () => { customSlug = true })
+  bind('check-charter-wallet', 'click', async (_, status) => {
+    await account(true)
+    status.textContent = 'Adena is connected to Onyx. Check that your wallet has test GNOT for the deposit and fees.'
+  }, 'charter-wallet-status')
+  bind('create-charter', 'submit', async (e, status) => {
+    const fields = new FormData(e.currentTarget)
+    const name = fields.get('charterName').trim()
+    const slug = fields.get('slug').trim()
+    const deposit = integer(fields.get('deposit'), 1000n)
+    if (!name || new TextEncoder().encode(name).length > 120) throw new Error('Enter a charter name of up to 120 UTF-8 bytes.')
+    if (!charterSlug.test(slug)) throw new Error('Enter a slug with 2–40 lowercase letters, numbers or hyphens. Start and end with a letter or digit.')
+    const args = [slug, name, '', charterCadence.halfLife, charterCadence.timelock, charterCadence.spendCapBps]
+    const send = deposit + 'ugnot'
+    status.innerHTML = showWalletFallback('CreateCharter', args, send)
+    await prepare({
+      action: 'CreateCharter', args, send, nativePath: '',
+      summary: 'Create “' + name + '” on Onyx and deposit ' + number(deposit) + ' ugnot for ' + number(deposit) + ' voting shares.',
+      confirmation: { type: 'CharterCreated', authorField: 'creator', attributes: {
+        slug, halfLife: charterCadence.halfLife, timelock: charterCadence.timelock
+      } },
+      preflight: async () => {
+        const current = await get('GetOverviewJSON')
+        if (current.charters.some(charter => charter.slug === slug)) throw new Error('This charter slug is taken. Choose another slug.')
+        return slug
+      }
+    })
+  })
+}
+
 function connectCharter(charter) {
+  bind('copy-charter', 'click', async (_, status) => {
+    const url = new URL(charterPath(charter), location.origin).href
+    try {
+      await navigator.clipboard.writeText(url)
+      status.textContent = 'Charter link copied.'
+    } catch {
+      status.innerHTML = link(url, 'Open or copy this charter link')
+    }
+  }, 'share-charter-status')
   bind('member', 'click', async (_, status) => {
     const { address } = await account(true)
     const member = await get('GetMemberJSON', charter.id, address)
@@ -426,6 +585,7 @@ function connectCharter(charter) {
     const args = [charter.id, code, title, content, entries.map(entry => entry[1] + ':' + entry[2]).join(',')]
     status.innerHTML = showWalletFallback('PublishSpec', args)
     await prepare({ action: 'PublishSpec', args, summary: 'Publish ' + code + ' in ' + charter.name + '.',
+      confirmation: { type: 'SpecPublished', authorField: 'author', attributes: { charterID: charter.id, code }, path: charterPath(charter) },
       nativePath: 'charter/' + charter.id, preflight: async () => {
         const current = await get('GetCharterJSON', charter.id)
         if (current.specs.some(spec => spec.code === code)) throw new Error('This code is already listed in the charter.')
@@ -448,6 +608,7 @@ function connectTip(spec) {
 
 function connectAuthority(charter, pr) {
   const nativePath = 'pr/' + pr.id
+  bind('refresh-ratification', 'click', () => location.reload())
   bind('stake', 'submit', async (e, status) => {
     const amount = integer(new FormData(e.currentTarget).get('shares'))
     status.innerHTML = showWalletFallback('AllocateStake', [pr.id, amount]) + links(link(native(nativePath), 'Open native amendment'))
@@ -461,7 +622,8 @@ function connectAuthority(charter, pr) {
       status.innerHTML = showWalletFallback(action, [pr.id]) + links(link(native(nativePath), 'Open native amendment'))
       await prepare({
         action, args: [pr.id], nativePath, summary: control === 'queue' ? 'Queue PR #' + pr.id + ' in the charter’s single timelock.' :
-          'Execute PR #' + pr.id + ' after release and apply its verified specification and governed action.',
+          'Execute PR #' + pr.id + ' after release and enact its verified specification revision' +
+          (pr.action.hasAction ? ' and governed action.' : '.'),
         preflight: async () => {
           const [latest, current] = await Promise.all([get('GetPRJSON', pr.id), get('GetCharterJSON', charter.id)])
           const meetsThreshold = latest.passable && latest.withinSpendCap && latest.effectiveConviction >= latest.threshold
@@ -478,9 +640,9 @@ function connectAuthority(charter, pr) {
   }
 }
 
-function connectComposer(charter, spec, pr) {
+function connectComposer(charter, spec, pr, textOnly = false) {
   const form = document.querySelector('#composer')
-  const draftKey = 'marginact-draft/' + charter.id + '/' + spec.id + '/' + spec.version + '/' + (pr?.id ?? 'new')
+  const draftKey = 'marginact-draft/' + charter.id + '/' + spec.id + '/' + spec.version + '/' + (pr?.id ?? (textOnly ? 'text' : 'new'))
   try {
     const saved = JSON.parse(sessionStorage.getItem(draftKey))
     for (const [name, value] of Object.entries(saved ?? {})) {
@@ -490,8 +652,12 @@ function connectComposer(charter, spec, pr) {
   } catch {
     // The open form remains usable if session persistence is unavailable.
   }
+  if (!pr) {
+    form.dataset.submissionCharter = charter.id
+    form.dataset.submissionSpec = spec.id
+  }
   const prepared = preparedWalletReview()?.message
-  if (!pr && prepared?.func === 'SubmitPatchPR' &&
+  if (!pr && !textOnly && prepared?.func === 'SubmitPatchPR' &&
       prepared.args[0] === String(charter.id) && prepared.args[1] === String(spec.id)) {
     const [, , title, rationale, draft] = prepared.args
     form.elements.namedItem('title').value = title
@@ -510,9 +676,9 @@ function connectComposer(charter, spec, pr) {
     const field = new FormData(e.currentTarget)
     const read = name => String(field.get(name) || '')
     const draft = read('draft')
-    const actionArgs = ['target', 'key', 'old', 'next'].map(read)
-    const grant = pr ? BigInt(pr.requestedUgnot) : integer(read('grant'))
-    const weight = pr ? null : integer(read('weight'), 1n)
+    const actionArgs = textOnly ? ['', '', '', ''] : ['target', 'key', 'old', 'next'].map(read)
+    const grant = textOnly ? 0n : pr ? BigInt(pr.requestedUgnot) : integer(read('grant'))
+    const weight = textOnly ? 1n : pr ? null : integer(read('weight'), 1n)
     const current = await get('GetSpecJSON', spec.id)
     if (current.version !== spec.version) throw new Error('The canonical revision advanced. Copy your draft before opening the newer revision.')
     const loadPreview = () => get('PreviewDiffJSON', spec.id, draft, ...actionArgs, grant)
@@ -535,8 +701,12 @@ function connectComposer(charter, spec, pr) {
     const args = pr ? [pr.id, draft] : [charter.id, spec.id, read('title'), read('rationale'), draft, grant, weight, ...actionArgs]
     status.insertAdjacentHTML('beforeend', showWalletFallback(action, args))
     await prepare({ action, args, nativePath,
+      confirmation: pr ? undefined : { type: 'PatchPRSubmitted', authorField: 'author',
+        attributes: { charterID: charter.id, specID: spec.id, requestedUgnot: String(grant),
+          ...(textOnly ? { tier: 'EDITORIAL' } : {}) }, path: charterPath(charter) },
       summary: pr ? 'Rebase PR #' + pr.id + ' on v' + spec.version + ' and clear its previous support.' :
-        'Submit the reviewed changes to ' + spec.code + ' v' + spec.version + ' for governance.',
+        'Submit the reviewed changes to ' + spec.code + ' v' + spec.version +
+        (textOnly ? ' with no governed target and a 0 ugnot grant.' : ' for governance.'),
       preflight: async signer => {
         const nextSpec = await get('GetSpecJSON', spec.id)
         const next = await loadPreview()
@@ -556,29 +726,50 @@ function connectComposer(charter, spec, pr) {
 function connectExit(charter, pr) {
   bind('exit', 'submit', async (e, status) => {
     const burn = integer(new FormData(e.currentTarget).get('shares'), 1n)
-    const quote = await get('PreviewRagequitJSON', charter.id, burn)
-    if (!quote.valid) throw new Error('This share burn cannot be quoted against the current treasury.')
-    status.innerHTML = facts([['Shares burned', number(burn)], ['Estimated payout', number(quote.payoutUgnot) + ' ugnot'],
-      ['Treasury after exit', number(quote.postTreasuryUgnot) + ' ugnot'], ['Active proposal', quote.activeTimelockPrId || 'None'],
-      ['Would veto active proposal', quote.wouldAutoVeto ? 'Yes' : 'No']])
-    if (e.submitter?.value !== 'sign') return
-    const nativePath = 'pr/' + pr.id
-    await prepare({ action: 'Ragequit', args: [charter.id, burn], nativePath,
-      summary: 'Burn ' + burn + ' shares. The current Onyx preview is ' + quote.payoutUgnot + ' ugnot.',
+    const wallet = await account(true)
+    const readExit = signer => Promise.all([
+      get('GetMemberJSON', charter.id, signer), get('PreviewRagequitJSON', charter.id, burn)
+    ])
+    const [member, quote] = await readExit(wallet.address)
+    const withdrawable = BigInt(member.maxRagequittableShares)
+    const eligible = quote.valid && burn <= withdrawable
+    status.innerHTML = facts([['Wallet', wallet.address], ['Shares owned', number(member.shares)],
+      ['Locked in timelock', number(member.lockedTimelockShares)], ['Withdrawable shares', number(withdrawable)],
+      ...(!eligible ? [] : [['Shares burned', number(burn)], ['Estimated payout', number(quote.payoutUgnot) + ' ugnot'],
+        ['Treasury after exit', number(quote.postTreasuryUgnot) + ' ugnot'], ['Active proposal', quote.activeTimelockPrId || 'None'],
+        ['Would veto active proposal', quote.wouldAutoVeto ? 'Yes' : 'No']])]) +
+      (eligible ? '' : notice(burn > withdrawable
+        ? 'This wallet can withdraw up to ' + number(withdrawable) + ' shares. Enter a lower amount to continue.'
+        : 'This share burn cannot be quoted against the current treasury.'))
+    if (!eligible || e.submitter?.value !== 'sign') return
+
+    await prepare({ action: 'Ragequit', args: [charter.id, burn], nativePath: 'pr/' + pr.id,
+      summary: 'Burn ' + number(burn) + ' of ' + number(withdrawable) + ' withdrawable shares. Estimated payout: ' +
+        number(quote.payoutUgnot) + ' ugnot.',
       preflight: async signer => {
-        const [member, latest] = await Promise.all([get('GetMemberJSON', charter.id, signer),
-          get('PreviewRagequitJSON', charter.id, burn)])
+        if (signer !== wallet.address) throw new Error('The wallet changed. Request a fresh quote.')
+        const [latestMember, latest] = await readExit(signer)
+        if (burn > BigInt(latestMember.maxRagequittableShares)) {
+          throw new Error('This wallet now has only ' + number(latestMember.maxRagequittableShares) + ' withdrawable shares.')
+        }
         const same = ['payoutUgnot', 'postTreasuryUgnot', 'activeTimelockPrId', 'wouldAutoVeto', 'preTotalShares']
           .every(key => quote[key] === latest[key])
-        if (!latest.valid || !same) throw new Error('The Onyx quote changed. Request a fresh quote.')
-        if (member.lockedTimelockShares > 0 || burn > BigInt(member.shares)) throw new Error('This account has insufficient shares or is locked as an affirmative backer.')
-        return String(quote.payoutUgnot) + '/' + member.shares
+        if (!latest.valid || !same || member.shares !== latestMember.shares ||
+            member.maxRagequittableShares !== latestMember.maxRagequittableShares) {
+          throw new Error('The Onyx quote changed. Request a fresh quote.')
+        }
+        return [latest.payoutUgnot, latestMember.shares, latestMember.maxRagequittableShares].join('/')
       }
     })
   }, 'exit-quote')
 }
 
 async function loadRoute(locationRoute) {
+  if (locationRoute.create) {
+    main.innerHTML = createCharterView()
+    connectCreateCharter()
+    return
+  }
   const overview = await get('GetOverviewJSON')
   if (!locationRoute.slug) {
     main.innerHTML = registry(overview)
@@ -597,8 +788,9 @@ async function loadRoute(locationRoute) {
     const spec = await get('GetSpecJSON', id)
     if (spec.charterId !== charter.id) throw new Error('This specification belongs to a different charter.')
     if (view === 'amend') {
-      main.innerHTML = composer(charter, spec)
-      connectComposer(charter, spec)
+      const textOnly = new URLSearchParams(location.search).get('intent') === 'text'
+      main.innerHTML = composer(charter, spec, undefined, textOnly)
+      connectComposer(charter, spec, undefined, textOnly)
     } else {
       const version = view ? Number(view.split('/')[1]) : undefined
       if (version > spec.version) throw new Error('This revision does not exist.')
@@ -618,12 +810,15 @@ async function loadRoute(locationRoute) {
       main.innerHTML = composer(charter, spec, pr)
       connectComposer(charter, spec, pr)
     } else {
+      const tx = view === 'receipt' ? new URLSearchParams(location.search).get('tx') : null
+      const indexedHash = /^[0-9a-f]{64}$/.test(tx) ? tx : undefined
       const [result, queue] = await Promise.all([
-        pr.status === 'EXECUTED' ? receipt(pr).catch(() => null) : null,
+        pr.status === 'EXECUTED' ? receipt(pr, indexedHash).catch(() => null) : null,
         view !== 'receipt' && pr.timelockStartHeight > 0 ? queueReceipt(pr).catch(() => null) : null
       ])
       if (view === 'receipt') {
-        receiptView(charter, pr, result)
+        const grantSplit = result ? await executedGrantSplit(pr, result).catch(() => null) : null
+        receiptView(charter, pr, result, grantSplit)
       } else {
         main.innerHTML = patchView(charter, pr, result, queue)
         connectAuthority(charter, pr)
@@ -646,10 +841,9 @@ async function load() {
   } else {
     await loadRoute(locationRoute)
   }
-  if (!locationRoute.slug) return
   document.querySelector('#retry-receipt')?.addEventListener('click', () => location.reload())
   document.title = (main.querySelector('h1')?.textContent || 'Charters') + ' · Marginact Studio'
-  main.insertAdjacentHTML('beforeend', '<div id="pending" role="status"></div>')
+  main.insertAdjacentHTML('beforeend', '<section id="pending" aria-label="Transaction status" aria-live="polite"></section>')
   void setPending()
   if (/^#[a-zA-Z0-9_-]+$/.test(location.hash)) document.getElementById(location.hash.slice(1))?.scrollIntoView()
 }

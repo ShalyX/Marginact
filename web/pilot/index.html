@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3eadf">
+  <title>Onyx pilot · Marginact Studio</title>
+  <link rel="icon" href="/assets/marginact.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/src/studio.css">
+  <link rel="stylesheet" href="/src/pilot.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast"><div class="wrap">
+    <a class="brand" href="/" aria-label="Marginact Studio home"><img src="/assets/marginact.svg" alt="" width="148" height="28"><span>Studio</span></a>
+    <nav aria-label="Studio"><a href="/">Charters</a></nav>
+    <span class="network">Onyx testnet</span>
+  </div></header>
+  <main id="main" class="wrap" tabindex="-1">
+    <div class="tophead"><div>
+      <h1>Run your own Onyx pilot</h1>
+      <p class="deck">Create a charter with a teammate and ratify an amendment. Start with a text change, or use the adapter to change one parameter in your own realm. Both paths use a zero treasury grant.</p>
+      <div class="linkrow pilot-links"><a class="pilot-start" href="/new-charter">Create your charter</a><a href="#ratify">Go to ratification</a></div>
+    </div></div>
+    <div class="desk pilot-desk">
+      <article class="sheet pilot-steps" aria-label="Pilot instructions">
+        <section aria-labelledby="setup">
+          <h2 id="setup">1. Create the charter</h2>
+          <ol>
+            <li>Both teammates open this pilot link in the browsers they will use. Each sets up a separate browser wallet, selects Onyx (chain ID <code>onyx-1</code>), and funds their address with test GNOT. <a href="https://docs.gno.land/users/third-party-wallets/">Wallet setup</a> · <a href="https://faucet.gno.land/">Testnet faucet</a></li>
+            <li>The organizer opens <a href="/new-charter">Create your charter</a>, enters a name and unique slug, reviews the starting test GNOT deposit, then chooses <strong>Review charter creation</strong> and signs. Wait for the charter link and send it to the reviewer.</li>
+            <li>The reviewer opens that link with their wallet. Under the membership controls, choose <strong>Check guarded join quote</strong>, then <strong>Review guarded join</strong> and sign. Wait for Studio to show their shares.</li>
+          </ol>
+        </section>
+        <section aria-labelledby="specification">
+          <h2 id="specification">2. Publish the starting specification</h2>
+          <p>On your charter page, the organizer opens <strong>Publish a specification</strong>, chooses a code and title, enters the starting text, then selects <strong>Review publication</strong> and signs. Open the published specification once Studio shows it.</p>
+          <p>For the text path, use a clause your team can revise, such as “Publish the meeting notes within seven days.” For the parameter path, put this directive on its own line, exactly once.</p>
+          <pre><code>@param[MaxBatchSize] = 10</code></pre>
+          <p>For the parameter path, <a href="#adapter">install and register the adapter</a> before drafting the amendment. The text path can go straight to ratification.</p>
+        </section>
+        <section aria-labelledby="ratify">
+          <h2 id="ratify">3. Ratify the amendment</h2>
+          <ol>
+            <li><strong>Text.</strong> Choose <strong>Draft text amendment</strong> and revise the clause. For example, change seven days to five. The text-only composer fixes the treasury grant at zero.</li>
+            <li><strong>Parameter.</strong> Choose <strong>Draft amendment</strong>. Change the directive to <code>@param[MaxBatchSize] = 12</code>. In <strong>Governed action</strong>, use your deployed realm path, <code>MaxBatchSize</code>, expected old value <code>10</code>, and proposed value <code>12</code>. Set <strong>Requested grant (ugnot)</strong> to <code>0</code>.</li>
+            <li>For either path, preview the diff, choose <strong>Review signing</strong>, check the payload, and sign. Share the resulting amendment link with the reviewer.</li>
+            <li>The reviewer opens the amendment and uses <strong>Review allocation</strong> to commit shares. Select <strong>Refresh Onyx status</strong> as blocks advance. Once support reaches the displayed threshold, use <strong>Review queue</strong> and sign. Wait for the displayed release height.</li>
+            <li>Read the charter treasury on its charter page. After the release height, open the amendment, select <strong>Review execution</strong>, and sign. If the wallet submitted a transaction and Studio is still waiting, check its status in the wallet before sending another.</li>
+          </ol>
+        </section>
+        <section aria-labelledby="check">
+          <h2 id="check">4. Check and share your receipt</h2>
+          <p>Open the execution receipt from the amendment. Check that it matches your amendment and enacted revision and shows a grant of <strong>0 ugnot</strong>. Read the charter treasury again and confirm it matches the pre-execution reading. Keep other deposits and withdrawals out of this comparison.</p>
+          <p>For the parameter path, query <code>MaxBatchSize()</code> again. It should return <code>12</code>. Check that the same execution transaction contains both <code>PRExecuted</code> and <code>GovernedParamUpdated</code>.</p>
+          <p>Share the charter, amendment receipt, and a note about anything that needed help. The receipt opens without a wallet.</p>
+        </section>
+        <section aria-labelledby="adapter">
+          <h2 id="adapter">Install the parameter adapter</h2>
+          <p>Use a fresh realm in an Onyx namespace your deployer controls. Save both files together. Set the same realm path in <code>gnomod.toml</code> and <code>targetPath</code> in <code>parameter.gno</code>. Set <code>charterID</code> and <code>specID</code> to the numeric IDs from the native charter record and Studio specification URL. If you rename the realm, match the Go package name to the last part of the realm path. Keep the governor path as supplied.</p>
+          <div class="linkrow"><a href="/pilot/adapter/parameter.gno" download>Download parameter.gno</a><a href="/pilot/adapter/gnomod.toml" download>Download gnomod.toml</a></div>
+          <p>Use <code>gnokey</code> to deploy and call <code>RegisterWithMarginact</code>. The command guide gives both commands and the gas and storage flags. Simulate each first, then sign from your funded testnet key. Confirm the indexed <code>TargetRegistered</code> event names your realm and the getter returns <code>10</code> before drafting. The adapter fixes the charter and specification at deployment.</p>
+          <div class="linkrow"><a href="/pilot/adapter/README.md">Open adapter command guide</a><a href="https://docs.gno.land/builders/getting-started/">Install gnokey</a></div>
+          <p class="pilot-query">Query the realm with <code>gnokey query vm/qeval -remote https://rpc.onyx.testnets.gno.land -data "$TARGET.MaxBatchSize()"</code> after setting <code>TARGET</code> to your deployed realm path.</p>
+        </section>
+      </article>
+      <aside class="authority pilot-aside" aria-labelledby="before">
+        <h2 id="before">Before you start</h2>
+        <dl class="facts">
+          <div><dt>Team</dt><dd>One organizer and one reviewer</dd></div>
+          <div><dt>Network</dt><dd>Onyx testnet · onyx-1</dd></div>
+          <div><dt>Funding</dt><dd>Test GNOT in both wallets</dd></div>
+          <div><dt>Amendment grant</dt><dd>0 ugnot</dd></div>
+        </dl>
+        <p>Charter creation and joining deposit test GNOT for shares. Wallet fees and adapter deployment storage are separate from the treasury grant.</p>
+        <h3>Reference executions</h3>
+        <div class="linkrow">
+          <a href="/charters/onyx-hosted-ratification-172839/patches/7/receipt?tx=c731959b0567415c84b0365e1606508e6a0fc1fed3ca50cc097a06b6e3472816">Text amendment receipt</a>
+          <a href="/charters/onyx-hosted-ratification-172839/patches/8/receipt?tx=72e4c2894ec6fb751955712c86c470cae17ea478a00390d2a151cd5a75d75e79">MaxBatchSize 10 to 12 receipt</a>
+        </div>
+        <h3>If the chain is slow</h3>
+        <p>Check <a href="https://rpc.onyx.testnets.gno.land/status">Onyx RPC status</a> and retry reads later if it is unavailable. Wait for an indexed result before moving to the next step.</p>
+      </aside>
+    </div>
+  </main>
+  <footer class="wrap footer"><span>Marginact Studio</span><a href="/new-charter">Create your charter</a></footer>
+</body>
+</html>
