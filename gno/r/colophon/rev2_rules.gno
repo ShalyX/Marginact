@@ -197,14 +197,14 @@ func independentRebase(spec *LivingSpec, pr *PatchPR) bool {
 		if current.ExecutedAction != "" || !preservesDirectives(previous, current.Content, ActionSpec{}) {
 			return false
 		}
-		curOrder, cur, ok := sections(current.Content)
+		curOrder, currentSections, ok := sections(current.Content)
 		prevOrder, prev, valid := sections(previous)
 		if !ok || !valid || !sameLines(order, curOrder) || !sameLines(order, prevOrder) {
 			return false
 		}
 		for _, name := range order {
-			if prev[name] != cur[name] && (name == "" || protected[name] ||
-				strings.Contains(prev[name], "@param[") || strings.Contains(cur[name], "@param[")) {
+			if prev[name] != currentSections[name] && (name == "" || protected[name] ||
+				strings.Contains(prev[name], "@param[") || strings.Contains(currentSections[name], "@param[")) {
 				return false
 			}
 		}
